@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Worthington Jet Simulator</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #e0e0e0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+        }
+        h2 { margin-bottom: 5px; }
+        p { color: #888; margin-bottom: 20px; }
+        canvas {
+            background-color: #1e1e1e;
+            border: 1px solid #333;
+            border-radius: 8px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.8);
+            margin-bottom: 20px;
+        }
+        .controls {
+            display: flex;
+            gap: 30px;
+            background: #252525;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #333;
+        }
+        .slider-group {
+            display: flex;
+            flex-direction: column;
+        }
+        label { margin-bottom: 8px; font-weight: 600; font-size: 0.9em; }
+        input[type=range] { width: 150px; cursor: pointer; }
+        button {
+            background-color: #4da8da;
+            color: #121212;
+            border: none;
+            padding: 10px 20px;
+            font-size: 1em;
+            font-weight: bold;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.2s;
+            margin-top: 15px;
+        }
+        button:hover { background-color: #6fc5f5; }
+    </style>
+</head>
+<body>
+
+    <h2>Worthington Jet Simulator</h2>
+    <p>Watch the cavity collapse and rebound into a central jet.</p>
+    
+    <canvas id="simCanvas" width="800" height="400"></canvas>
+
+    <div class="controls">
+        <div class="slider-group">
+            <label for="velocitySlider">Impact Velocity: <span id="velVal">15</span></label>
+            <input type="range" id="velocitySlider" min="5" max="30" value="15">
+        </div>
+        <div class="slider-group">
+            <label for="tensionSlider">Surface Tension: <span id="tenVal">0.025</span></label>
+            <input type="range" id="tensionSlider" min="0.01" max="0.1" step="0.005" value="0.025">
+        </div>
+        <div class="slider-group">
+            <label for="dampSlider">Fluid Viscosity: <span id="dampVal">Medium</span></label>
+            <input type="range" id="dampSlider" min="0.900" max="0.999" step="0.001" value="0.985">
+        </div>
+        <div class="slider-group">
+            <button id="dropBtn">Drop Liquid</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const velSlider = document.getElementById('velocitySlider');
+        const tenSlider = document.getElementById('tensionSlider');
+        const dampSlider = document.getElementById('dampSlider');
+        const velVal = document.getElementById('velVal');
+        const tenVal = document.getElementById('tenVal');
+        const dampVal = document.getElementById('dampVal');
+        const dropBtn = document.getElementById('dropBtn');
+
+        // Update UI
+        velSlider.oninput = () => velVal.textContent = velSlider.value;
+        tenSlider.oninput = () => tenVal.textContent = tenSlider.value;
+        dampSlider.oninput = () => {
+            let val = parseFloat(dampSlider.value);
+            if(val > 0.99) dampVal.textContent = "Low (Water)";
+            else if(val > 0.96) dampVal.textContent = "Medium";
+            else dampVal.textContent = "High (Syrup)";
+        };
+
+        // Simulation Constants
+        const WATER_LEVEL = 250;
+        const COLUMNS = 200;
+        const SPREAD = 0.25; // How fast waves spread laterally
+        let columns = [];
+        let particles = [];
+        let drop = null;
+
+        // Initialize Water Columns
+        for (let i = 0; i < COLUMNS; i++) {
+            columns.push({
+                y: WATER_LEVEL,
+                velocity: 0
+            });
+        }
+
+        // Droplet Class
+        class Droplet {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = 0;
+                this.vy = parseFloat(velSlider.value);
+                this.radius = 12;
+                this.active = true;
+            }
+
+            update() {
+                this.y += this.vy;
+                
+                // Check impact
+                if (this.y + this.radius >= WATER_LEVEL && this.active) {
+                    this.active = false;
+                    createImpact(this.x, this.vy, this.radius);
+                }
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#4da8da';
+                ctx.fill();
+            }
+        }
+
+        // Airborne Pinch-off Particles
+        class Particle {
+            constructor(x, y, vy, radius) {
+                this.x = x;
+                this.y = y;
+                this.vy = vy;
+                this.radius = radius;
+            }
+            update() {
+                this.y += this.vy;
+                this.vy += 0.4; // Gravity
+            }
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#4da8da';
+                ctx.fill();
+            }
+        }
+
+        // Trigger an impact crater
+        function createImpact(x, velocity, radius) {
+            let colWidth = canvas.width / COLUMNS;
+            let centerIndex = Math.floor(x / colWidth);
+            let force = velocity * 4;
+            let width = Math.floor(radius / 2);
+
+            // Push down the center and surrounding columns to form a cavity
+            for (let i = centerIndex - width; i <= centerIndex + width; i++) {
+                if (i >= 0 && i < COLUMNS) {
+                    let distance = Math.abs(centerIndex - i);
+                    let influence = Math.cos((distance / width) * (Math.PI / 2));
+                    columns[i].velocity -= force * influence;
+                }
+            }
+        }
+
+        // Update fluid physics (1D wave equation)
+        function updateWater() {
+            let tension = parseFloat(tenSlider.value);
+            let damping = parseFloat(dampSlider.value);
+
+            // Hooke's Law for each column (springs pulling back to surface level)
+            for (let i = 0; i < COLUMNS; i++) {
+                let displacement = WATER_LEVEL - columns[i].y;
+                columns[i].velocity += tension * displacement;
+                columns[i].velocity *= damping;
+                columns[i].y += columns[i].velocity;
+            }
+
+            // Wave propagation (pulling on neighboring columns)
+            let leftDeltas = new Array(COLUMNS).fill(0);
+            let rightDeltas = new Array(COLUMNS).fill(0);
+
+            for (let iter = 0; iter < 4; iter++) { // Multiple iterations for smoother waves
+                for (let i = 0; i < COLUMNS; i++) {
+                    if (i > 0) {
+                        leftDeltas[i] = SPREAD * (columns[i].y - columns[i - 1].y);
+                        columns[i - 1].velocity += leftDeltas[i];
+                    }
+                    if (i < COLUMNS - 1) {
+                        rightDeltas[i] = SPREAD * (columns[i].y - columns[i + 1].y);
+                        columns[i + 1].velocity += rightDeltas[i];
+                    }
+                }
+
+                for (let i = 0; i < COLUMNS; i++) {
+                    if (i > 0) columns[i - 1].y += leftDeltas[i];
+                    if (i < COLUMNS - 1) columns[i + 1].y += rightDeltas[i];
+                }
+            }
+
+            // Pinch-off logic: Detect if the central jet shoots up fast, then starts slowing down
+            let centerIdx = Math.floor(COLUMNS / 2);
+            let centerCol = columns[centerIdx];
+            
+            // If the column is high above the water, moving up, but decelerating fast
+            if (centerCol.y < WATER_LEVEL - 50 && centerCol.velocity < -5 && centerCol.velocity > -7) {
+                // Occasional pinch-off to simulate Rayleigh-Plateau instability
+                if (Math.random() > 0.8) {
+                    particles.push(new Particle(canvas.width / 2, centerCol.y, centerCol.velocity * 1.2, 3 + Math.random() * 3));
+                    // Push the column down slightly to simulate loss of mass
+                    centerCol.velocity += 2; 
+                }
+            }
+        }
+
+        function drawWater() {
+            ctx.fillStyle = '#1e88e5'; // Fluid color
+            ctx.beginPath();
+            let colWidth = canvas.width / COLUMNS;
+            
+            ctx.moveTo(0, canvas.height);
+            for (let i = 0; i < COLUMNS; i++) {
+                ctx.lineTo(i * colWidth, columns[i].y);
+            }
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.lineTo(0, canvas.height);
+            ctx.fill();
+
+            // Optional: Draw a lighter surface line for visual depth
+            ctx.strokeStyle = '#6ab7ff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < COLUMNS; i++) {
+                ctx.lineTo(i * colWidth, columns[i].y);
+            }
+            ctx.stroke();
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Update & Draw Droplet
+            if (drop && drop.active) {
+                drop.update();
+                drop.draw();
+            }
+
+            // Update & Draw Water
+            updateWater();
+            drawWater();
+
+            // Update & Draw Particles (Pinch-off droplets)
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.update();
+                p.draw();
+                // Remove if it falls back into water
+                if (p.y > WATER_LEVEL) {
+                    createImpact(p.x, p.vy * 0.3, p.radius); // Small secondary splash
+                    particles.splice(i, 1);
+                }
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // Button Event
+        dropBtn.addEventListener('click', () => {
+            drop = new Droplet();
+        });
+
+        // Start Animation Loop
+        animate();
+    </script>
+</body>
+</html>
